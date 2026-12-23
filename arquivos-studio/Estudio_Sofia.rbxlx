@@ -1,0 +1,1090 @@
+<roblox version="4">
+  <Item class="Lighting" referent="0">
+    <Properties>
+      <string name="Name">Lighting</string>
+      <Color3 name="Ambient">
+        <R>0.35</R>
+        <G>0.43</G>
+        <B>0.51</B>
+      </Color3>
+      <float name="ClockTime">14</float>
+    </Properties>
+  </Item>
+  <Item class="ReplicatedStorage" referent="1">
+    <Properties>
+      <string name="Name">ReplicatedStorage</string>
+    </Properties>
+    <Item class="Folder" referent="2">
+      <Properties>
+        <string name="Name">SofiaBiblioteca</string>
+      </Properties>
+      <Item class="Folder" referent="3">
+        <Properties>
+          <string name="Name">Gestos</string>
+        </Properties>
+      </Item>
+      <Item class="Folder" referent="4">
+        <Properties>
+          <string name="Name">Sons</string>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="ServerScriptService" referent="5">
+    <Properties>
+      <string name="Name">ServerScriptService</string>
+    </Properties>
+    <Item class="Script" referent="6">
+      <Properties>
+        <string name="Name">EstudioSofia</string>
+        <token name="RunContext">0</token>
+        <string name="Source"><![CDATA[-- Instale este Script com seus filhos em ServerScriptService.
+local Players = game:GetService("Players")
+local Replicado = game:GetService("ReplicatedStorage")
+local Execucao = game:GetService("RunService")
+local Regras = require(script.Regras)
+local Config = require(script.Configuracao)
+
+local function autorizado(jogador)
+    local dono
+    if Config.LiberarDonoIndividual and game.CreatorType == Enum.CreatorType.User then
+        dono = game.CreatorId
+    end
+    return Regras.autorizado(jogador.UserId, Execucao:IsStudio(), Config.LiberarTestadoresDoStudio, dono, Config.Administradores)
+end
+
+local nomeRemoto = "EstudioSofia_Operacoes"
+if Replicado:FindFirstChild(nomeRemoto) then
+    warn("Estúdio Sofia já está instalado. Confira se há duas cópias no servidor.")
+    return
+end
+local remoto = Instance.new("RemoteFunction")
+remoto.Name = nomeRemoto
+local sessoes = {}
+local campos = {velocidade = "WalkSpeed", salto = "JumpHeight", forca = "JumpPower", rotacao = "AutoRotate"}
+
+local function personagem(jogador)
+    local modelo = jogador.Character
+    local humanoide = modelo and modelo:FindFirstChildOfClass("Humanoid")
+    if not humanoide or humanoide.Health <= 0 or not modelo:IsDescendantOf(workspace) then return nil, nil end
+    return modelo, humanoide
+end
+
+local function obterSessao(jogador)
+    local sessao = sessoes[jogador]
+    if not sessao then
+        sessao = {usarCredito = Regras.limitador(8, 4), originais = {}, definidos = {}}
+        sessoes[jogador] = sessao
+    end
+    return sessao
+end
+
+local function destinos()
+    local porNome, nomes = {}, {}
+    local pasta = workspace:FindFirstChild(Config.PastaDestinos)
+    if not pasta or not pasta:IsA("Folder") then return porNome, nomes end
+    for _, parte in ipairs(pasta:GetChildren()) do
+        if parte:IsA("BasePart") and parte.Anchored and not porNome[parte.Name] and Regras.nome(parte.Name) then
+            porNome[parte.Name] = parte
+            table.insert(nomes, parte.Name)
+        end
+    end
+    table.sort(nomes)
+    for i = #nomes, 25, -1 do
+        porNome[nomes[i]] = nil
+        table.remove(nomes, i)
+    end
+    return porNome, nomes
+end
+
+local function estadoDoPersonagem(humanoide)
+    if not humanoide then return nil end
+    return {
+        velocidade = humanoide.WalkSpeed, salto = humanoide.JumpHeight, forca = humanoide.JumpPower,
+        rotacao = humanoide.AutoRotate, usarForca = humanoide.UseJumpPower,
+    }
+end
+
+remoto.OnServerInvoke = function(jogador, comando, valor)
+    if not autorizado(jogador) then return false, "Seu usuário não tem acesso ao painel." end
+    local sessao = obterSessao(jogador)
+    if not sessao.usarCredito(os.clock()) then return false, "Aguarde um momento e tente novamente." end
+    if not Regras.validar(comando, valor) then return false, "Opção ou valor inválido." end
+    local modelo, humanoide = personagem(jogador)
+    if comando == "info" then
+        local _, nomes = destinos()
+        return true, {destinos = nomes, personagem = estadoDoPersonagem(humanoide), ponto = sessao.modelo == modelo and sessao.ponto ~= nil}
+    end
+    if not modelo or not humanoide then return false, "Aguarde seu personagem aparecer." end
+    if sessao.modelo ~= modelo or sessao.humanoide ~= humanoide then
+        sessao.modelo, sessao.humanoide = modelo, humanoide
+        sessao.originais, sessao.definidos, sessao.ponto = {}, {}, nil
+    end
+    if comando == "marcador" then
+        local pontos = destinos()
+        local parte = pontos[valor]
+        if not parte then return false, "Esse destino não está mais disponível." end
+        modelo:PivotTo(parte.CFrame + Vector3.new(0, Config.DistanciaVerticalDoDestino, 0))
+        return true, "Você foi para " .. parte.Name .. "."
+    end
+    if comando == "registrar" then
+        sessao.ponto = modelo:GetPivot()
+        return true, "Posição guardada para esta vida."
+    end
+    if comando == "voltar" then
+        if not sessao.ponto then return false, "Guarde uma posição primeiro." end
+        modelo:PivotTo(sessao.ponto)
+        return true, "Você voltou à posição guardada."
+    end
+    if comando == "restaurar" then
+        for propriedade, original in pairs(sessao.originais) do
+            if humanoide[propriedade] == sessao.definidos[propriedade] then
+                humanoide[propriedade] = original
+            end
+        end
+        sessao.originais, sessao.definidos = {}, {}
+        return true, estadoDoPersonagem(humanoide)
+    end
+    if (comando == "salto" and humanoide.UseJumpPower) or (comando == "forca" and not humanoide.UseJumpPower) then
+        return false, "O personagem usa outro modo de salto. Reabra a aba para atualizar."
+    end
+    local propriedade = campos[comando]
+    if sessao.originais[propriedade] == nil then sessao.originais[propriedade] = humanoide[propriedade] end
+    humanoide[propriedade] = valor
+    sessao.definidos[propriedade] = valor
+    return true, estadoDoPersonagem(humanoide)
+end
+
+remoto.Parent = Replicado
+
+local function instalar(jogador)
+    if not autorizado(jogador) then return end
+    local playerGui = jogador:WaitForChild("PlayerGui", 15)
+    if not playerGui or jogador.Parent ~= Players or playerGui:FindFirstChild("EstudioSofia") then return end
+    local tela = Instance.new("ScreenGui")
+    tela.Name = "EstudioSofia"
+    tela.ResetOnSpawn = false
+    tela.DisplayOrder = 30
+    tela.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    tela:SetAttribute("Nome", Config.Nome)
+    tela:SetAttribute("Credito", Config.Credito)
+    tela:SetAttribute("Biblioteca", Config.PastaBiblioteca)
+    script.cliente:Clone().Parent = tela
+    tela.Parent = playerGui
+end
+
+Players.PlayerAdded:Connect(instalar)
+Players.PlayerRemoving:Connect(function(jogador) sessoes[jogador] = nil end)
+for _, jogador in ipairs(Players:GetPlayers()) do task.spawn(instalar, jogador) end
+]]></string>
+      </Properties>
+      <Item class="ModuleScript" referent="7">
+        <Properties>
+          <string name="Name">Configuracao</string>
+          <string name="Source"><![CDATA[-- Configurações do servidor. Use IDs numéricos de contas autorizadas.
+return {
+    Nome = "Estúdio Sofia",
+    Credito = "Sofia Távora",
+    LiberarTestadoresDoStudio = true,
+    LiberarDonoIndividual = true,
+    Administradores = {
+        -- [12345678] = true,
+    } :: {[number]: boolean},
+    PastaDestinos = "SofiaDestinos",
+    PastaBiblioteca = "SofiaBiblioteca",
+    DistanciaVerticalDoDestino = 4,
+}
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="ModuleScript" referent="8">
+        <Properties>
+          <string name="Name">Regras</string>
+          <string name="Source"><![CDATA[--!strict
+local Regras = {}
+local limites = {
+    velocidade = {8, 32},
+    salto = {3, 14},
+    forca = {25, 85},
+}
+local comandos = table.freeze({
+    info = true, velocidade = true, salto = true, forca = true, rotacao = true,
+    marcador = true, registrar = true, voltar = true, restaurar = true,
+})
+local permitidos = {
+    info = true, registrar = true, voltar = true, restaurar = true,
+}
+
+function Regras.autorizado(userId: number, noStudio: boolean, liberarStudio: boolean, dono: number?, ids: {[number]: boolean}): boolean
+    return (noStudio and liberarStudio) or (dono == userId and userId > 0) or ids[userId] == true
+end
+
+function Regras.numero(valor: any, minimo: number, maximo: number): boolean
+    return type(valor) == "number" and valor >= minimo and valor <= maximo and valor % 1 == 0
+end
+
+function Regras.nome(valor: any): boolean
+    return type(valor) == "string" and #valor <= 80 and string.find(valor, "%S") ~= nil
+        and string.find(valor, "%c") == nil and utf8.len(valor) ~= nil
+end
+
+function Regras.validar(comando: any, valor: any): boolean
+    if type(comando) ~= "string" or #comando > 24 or not (comandos :: any)[comando] then return false end
+    local intervalo = (limites :: any)[comando]
+    if intervalo then return Regras.numero(valor, intervalo[1], intervalo[2]) end
+    if comando == "rotacao" then return type(valor) == "boolean" end
+    if comando == "marcador" then return Regras.nome(valor) end
+    return (permitidos :: any)[comando] and valor == nil
+end
+
+function Regras.limitador(capacidade: number, porSegundo: number)
+    local creditos: number = capacidade
+    local anterior: number? = nil
+    return function(agora: number): boolean
+        local marco = anterior or agora
+        creditos = math.min(capacidade, creditos + math.max(0, agora - marco) * porSegundo)
+        anterior = math.max(agora, marco)
+        if creditos < 1 then return false end
+        creditos -= 1
+        return true
+    end
+end
+return table.freeze(Regras)
+]]></string>
+        </Properties>
+      </Item>
+      <Item class="Folder" referent="9">
+        <Properties>
+          <string name="Name">cliente</string>
+        </Properties>
+        <Item class="ModuleScript" referent="10">
+          <Properties>
+            <string name="Name">Biblioteca</string>
+            <string name="Source"><![CDATA[local Replicado = game:GetService("ReplicatedStorage")
+local Som = game:GetService("SoundService")
+local Biblioteca = {}
+
+function Biblioteca.nova(jogador, pasta)
+    local estado = {volume = 45, repetir = false, som = nil, gesto = nil}
+    local function listar(nome, classe)
+        local raiz = Replicado:FindFirstChild(pasta)
+        local colecao = raiz and raiz:FindFirstChild(nome)
+        local itens = {}
+        if not colecao or not colecao:IsA("Folder") then return itens end
+        for _, item in ipairs(colecao:GetChildren()) do
+            if item:IsA(classe) then table.insert(itens, item) end
+        end
+        table.sort(itens, function(a, b) return a.Name < b.Name end)
+        return itens
+    end
+    function estado.sons()
+        return listar("Sons", "Sound")
+    end
+
+    function estado.gestos()
+        return listar("Gestos", "Animation")
+    end
+
+    function estado.pararSom()
+        if estado.som then estado.som:Destroy() end
+        estado.som = nil
+    end
+
+    function estado.ajustarSom()
+        if not estado.som then return end
+        estado.som.Volume = estado.volume / 100
+        estado.som.Looped = estado.repetir
+    end
+
+    function estado.tocar(item)
+        if not table.find(estado.sons(), item) or item.SoundId == "" then return false end
+        estado.pararSom()
+        local som = item:Clone()
+        som.Parent = Som
+        estado.som = som
+        estado.ajustarSom()
+        som.Ended:Once(function()
+            if estado.som == som then estado.pararSom() end
+        end)
+        som:Play()
+        return true
+    end
+
+    function estado.pararGesto()
+        if not estado.gesto then return end
+        estado.gesto:Stop(0)
+        estado.gesto:Destroy()
+        estado.gesto = nil
+    end
+
+    function estado.animar(item)
+        if not table.find(estado.gestos(), item) or item.AnimationId == "" then return false end
+        local personagem = jogador.Character
+        local humanoide = personagem and personagem:FindFirstChildOfClass("Humanoid")
+        local animador = humanoide and humanoide:FindFirstChildOfClass("Animator")
+        if not animador or humanoide.Health <= 0 then return false end
+        local ok, gesto = pcall(animador.LoadAnimation, animador, item)
+        if not ok then return false end
+        estado.pararGesto()
+        estado.gesto = gesto
+        gesto:Play()
+        return true
+    end
+
+    local renascer = jogador.CharacterRemoving:Connect(estado.pararGesto)
+    function estado.encerrar()
+        renascer:Disconnect()
+        estado.pararSom()
+        estado.pararGesto()
+    end
+    return estado
+end
+
+return Biblioteca
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="11">
+          <Properties>
+            <string name="Name">Controles</string>
+            <string name="Source"><![CDATA[local Controles = {}
+
+function Controles.criar(classe, pai, props)
+    local obj = Instance.new(classe)
+    for chave, valor in pairs(props) do obj[chave] = valor end
+    obj.Parent = pai
+    return obj
+end
+
+local criar = Controles.criar
+
+function Controles.cantos(obj, raio)
+    criar("UICorner", obj, {CornerRadius = UDim.new(0, raio or 9)})
+end
+
+function Controles.borda(obj, cor, transparencia)
+    criar("UIStroke", obj, {Color = cor, Transparency = transparencia or 0})
+end
+
+function Controles.texto(pai, texto, tamanho, cor, negrito, alinhamento)
+    return criar("TextLabel", pai, {
+        Text = texto, TextSize = tamanho, TextColor3 = cor, BackgroundTransparency = 1,
+        Font = if negrito then Enum.Font.GothamBold else Enum.Font.Gotham,
+        TextXAlignment = alinhamento or Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+        Size = UDim2.fromScale(1, 1),
+    })
+end
+
+function Controles.botao(pai, texto, fundo, cor, acao)
+    local botao = criar("TextButton", pai, {
+        Text = texto, TextSize = 14, TextColor3 = cor, BackgroundColor3 = fundo,
+        AutoButtonColor = true, Font = Enum.Font.GothamMedium, TextTruncate = Enum.TextTruncate.AtEnd,
+    })
+    Controles.cantos(botao)
+    botao.Activated:Connect(acao)
+    return botao
+end
+
+function Controles.campo(pai, nome, valor, cores)
+    local campo = criar("TextBox", pai, {
+        Text = valor, PlaceholderText = nome, PlaceholderColor3 = cores.fraco, TextColor3 = cores.texto,
+        TextSize = 14, Font = Enum.Font.Gotham, BackgroundColor3 = cores.interno,
+        ClearTextOnFocus = false, ClipsDescendants = true,
+    })
+    Controles.cantos(campo)
+    Controles.borda(campo, cores.linha)
+    criar("UIPadding", campo, {PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8)})
+    return campo
+end
+
+local equivalencias = {
+    ["á"]="a", ["à"]="a", ["ã"]="a", ["â"]="a", ["Á"]="a", ["À"]="a", ["Ã"]="a", ["Â"]="a",
+    ["é"]="e", ["ê"]="e", ["É"]="e", ["Ê"]="e", ["í"]="i", ["Í"]="i",
+    ["ó"]="o", ["ô"]="o", ["õ"]="o", ["Ó"]="o", ["Ô"]="o", ["Õ"]="o",
+    ["ú"]="u", ["ü"]="u", ["Ú"]="u", ["Ü"]="u", ["ç"]="c", ["Ç"]="c",
+}
+function Controles.normalizar(texto: string): string
+    texto = texto:lower()
+    for letra, normal in pairs(equivalencias) do texto = texto:gsub(letra, normal) end
+    return (texto:match("^%s*(.-)%s*$") or "")
+end
+
+function Controles.pagina(pai, cores, registrar, avisar)
+    local pagina, ordem = {}, 0
+
+    local function linha(nome, altura)
+        ordem += 1
+        local obj = criar("Frame", pai, {
+            LayoutOrder = ordem, BackgroundColor3 = cores.cartao, Size = UDim2.new(1, -8, 0, altura),
+        })
+        Controles.cantos(obj, 11)
+        registrar(obj, Controles.normalizar(nome))
+        return obj
+    end
+
+    function pagina.grupo(titulo)
+        local faixa = linha("", 32)
+        faixa.BackgroundTransparency = 1
+        Controles.texto(faixa, titulo, 13, cores.destaque, true)
+    end
+
+    function pagina.info(texto)
+        local faixa = linha(texto, 53)
+        local label = Controles.texto(faixa, texto, 14, cores.fraco, false)
+        label.Position = UDim2.fromOffset(12, 0)
+        label.Size = UDim2.new(1, -24, 1, 0)
+        label.TextWrapped = true
+        label.TextTruncate = Enum.TextTruncate.None
+    end
+
+    function pagina.acao(nome, detalhe, legenda, acao)
+        local faixa = linha(nome .. " " .. detalhe, 64)
+        local label = Controles.texto(faixa, nome, 15, cores.texto, true)
+        label.Position, label.Size = UDim2.fromOffset(13, 8), UDim2.new(1, -126, 0, 24)
+        local sub = Controles.texto(faixa, detalhe, 12, cores.fraco, false)
+        sub.Position, sub.Size = UDim2.fromOffset(13, 33), UDim2.new(1, -126, 0, 21)
+        local botao = Controles.botao(faixa, legenda, cores.interno, cores.texto, acao)
+        botao.Position, botao.Size = UDim2.new(1, -100, 0, 14), UDim2.fromOffset(87, 36)
+    end
+
+    function pagina.alternar(nome, detalhe, inicial, acao)
+        local ligado = inicial
+        local faixa = linha(nome .. " " .. detalhe, 64)
+        local label = Controles.texto(faixa, nome, 15, cores.texto, true)
+        label.Position, label.Size = UDim2.fromOffset(13, 8), UDim2.new(1, -110, 0, 24)
+        local sub = Controles.texto(faixa, detalhe, 12, cores.fraco, false)
+        sub.Position, sub.Size = UDim2.fromOffset(13, 33), UDim2.new(1, -110, 0, 21)
+        local botao
+        local function atualizar()
+            botao.Text = if ligado then "Ligado" else "Desligado"
+            botao.BackgroundColor3 = if ligado then cores.destaque else cores.interno
+            botao.TextColor3 = if ligado then cores.contraste else cores.fraco
+        end
+        botao = Controles.botao(faixa, "", cores.interno, cores.texto, function()
+            if acao(not ligado) ~= false then ligado = not ligado end
+            atualizar()
+        end)
+        botao.Position, botao.Size = UDim2.new(1, -96, 0, 14), UDim2.fromOffset(83, 36)
+        atualizar()
+    end
+
+    function pagina.numero(nome, detalhe, inicial, minimo, maximo, passo, acao)
+        local faixa = linha(nome .. " " .. detalhe, 85)
+        local label = Controles.texto(faixa, nome, 15, cores.texto, true)
+        label.Position, label.Size = UDim2.fromOffset(13, 6), UDim2.new(1, -26, 0, 25)
+        local sub = Controles.texto(faixa, detalhe, 12, cores.fraco, false)
+        sub.Position, sub.Size = UDim2.new(0, 149, 0, 40), UDim2.new(1, -162, 0, 34)
+        local valor = math.round(inicial)
+        local campo = Controles.campo(faixa, "", tostring(valor), cores)
+        campo.Position, campo.Size = UDim2.fromOffset(51, 40), UDim2.fromOffset(50, 34)
+        local function mudar(proximo)
+            if not proximo or proximo < minimo or proximo > maximo or proximo % 1 ~= 0 then
+                avisar("Informe um inteiro de " .. minimo .. " a " .. maximo .. ".", true)
+            elseif proximo ~= valor and acao(proximo) ~= false then
+                valor = proximo
+            end
+            campo.Text = tostring(valor)
+        end
+        campo.FocusLost:Connect(function() mudar(tonumber(campo.Text)) end)
+        local menos = Controles.botao(faixa, "−", cores.interno, cores.texto,
+            function() mudar(math.clamp(valor - passo, minimo, maximo)) end)
+        local mais = Controles.botao(faixa, "+", cores.interno, cores.texto,
+            function() mudar(math.clamp(valor + passo, minimo, maximo)) end)
+        menos.Position, menos.Size = UDim2.fromOffset(13, 40), UDim2.fromOffset(32, 34)
+        mais.Position, mais.Size = UDim2.fromOffset(107, 40), UDim2.fromOffset(32, 34)
+    end
+
+    return pagina
+end
+
+return Controles
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="LocalScript" referent="12">
+          <Properties>
+            <string name="Name">Painel</string>
+            <string name="Source"><![CDATA[local Players = game:GetService("Players")
+local Replicado = game:GetService("ReplicatedStorage")
+local Entrada = game:GetService("UserInputService")
+local Motor = game:GetService("RunService")
+local C = require(script.Parent.Controles)
+local Visuais = require(script.Parent.Visuais)
+local Biblioteca = require(script.Parent.Biblioteca)
+local criar = C.criar
+
+local jogador = Players.LocalPlayer
+local tela = script.Parent.Parent
+local remoto = Replicado:WaitForChild("EstudioSofia_Operacoes", 15)
+if not remoto or not remoto:IsA("RemoteFunction") then return end
+local visual = Visuais.novo()
+local midia = Biblioteca.nova(jogador, tela:GetAttribute("Biblioteca"))
+local paginas = {
+    {"Painel", "Visão geral", "Acesso rápido e informações da sessão"},
+    {"Jogador", "Personagem", "Movimento, salto e rotação"},
+    {"Mapa", "Mapa", "Destinos da experiência e posição temporária"},
+    {"Camera", "Câmera", "Campo de visão e modo de câmera"},
+    {"Iluminacao", "Iluminação", "Correção de cor, desfoque e brilho"},
+    {"Midia", "Áudio e gestos", "Biblioteca instalada na sua experiência"},
+    {"Ajustes", "Configurações", "Cores, atalhos e notificações"},
+}
+local tons = {
+    Menta = {"78E4CC", "132E31"},
+    Azul = {"8DBFFF", "19304E"},
+    Lavanda = {"C3AFF7", "2C2749"},
+    ["Âmbar"] = {"F2C379", "392E21"},
+}
+local preferencias = {tema = "Menta", aba = "Painel", atalhos = true, notificacoes = true, hud = false, primeira = false}
+local conexoes = {}
+local interface, janela, escala, abrir, aviso, hud
+local atualizar, desenhar
+local ocupado = false
+local serial = 0
+local telaPequena
+local tempoTotal, quadros, fps = 0, 0, 0
+
+local function cores()
+    local par = tons[preferencias.tema]
+    return {
+        fundo = Color3.fromHex("0C1825"), nave = Color3.fromHex("0A1420"), cartao = Color3.fromHex("152638"),
+        interno = Color3.fromHex("1D3247"), linha = Color3.fromHex("2B4259"), texto = Color3.fromHex("EFF8FF"),
+        fraco = Color3.fromHex("B1C4D6"), destaque = Color3.fromHex(par[1]), ativo = Color3.fromHex(par[2]),
+        contraste = Color3.fromHex("081725"), falha = Color3.fromHex("FFD1BB"),
+    }
+end
+
+local function avisar(mensagem, erro)
+    if not aviso or not aviso.Parent or (not erro and not preferencias.notificacoes) then return end
+    serial += 1
+    local chamado = serial
+    local atual = aviso
+    atual.Text = mensagem
+    atual.TextColor3 = if erro then cores().falha else cores().destaque
+    atual.Visible = true
+    task.delay(3.8, function()
+        if chamado == serial and atual.Parent then atual.Visible = false end
+    end)
+end
+
+local function solicitar(acao, valor, silencioso)
+    if ocupado then
+        if not silencioso then avisar("Aguarde a operação em andamento.", true) end
+        return false, nil
+    end
+    ocupado = true
+    local rede, ok, resposta = pcall(remoto.InvokeServer, remoto, acao, valor)
+    ocupado = false
+    if not rede then
+        if not silencioso then avisar("O servidor não respondeu.", true) end
+        return false, nil
+    end
+    if not silencioso then
+        if type(resposta) == "string" then avisar(resposta, not ok)
+        elseif ok then avisar("Alteração aplicada.")
+        else avisar("A operação foi recusada.", true) end
+    end
+    return ok, resposta
+end
+
+local function alternar()
+    if not janela then return end
+    janela.Visible = not janela.Visible
+    abrir.Visible = not janela.Visible
+end
+
+local function navegar(aba)
+    preferencias.aba = aba
+    atualizar()
+end
+
+local function atualizarHud()
+    if hud then
+        hud.Visible = preferencias.hud
+        hud.Text = string.format("%s   •   %d FPS", tela:GetAttribute("Nome"), fps)
+    end
+end
+
+local function preencher(chave, pagina, refazer)
+    if chave == "Painel" then
+        pagina.grupo("AMBIENTE")
+        pagina.info(if Motor:IsStudio() then "Sessão de teste no Roblox Studio." else "Sessão de administração desta experiência.")
+        pagina.info("Conta atual  ·  " .. jogador.DisplayName)
+        pagina.grupo("ACESSO RÁPIDO")
+        pagina.acao("Personagem", "Velocidade, salto e rotação", "Abrir", function() navegar("Jogador") end)
+        pagina.acao("Destinos", "Ir a um marcador do mapa", "Abrir", function() navegar("Mapa") end)
+        pagina.acao("Aparência", "Experimentar filtros locais", "Abrir", function() navegar("Iluminacao") end)
+    elseif chave == "Jogador" then
+        local ok, dados = solicitar("info", nil, true)
+        if not refazer() then return end
+        local p = ok and dados.personagem
+        if not p then
+            pagina.info("Personagem indisponível. Abra esta aba novamente após aparecer no mapa.")
+            return
+        end
+        pagina.grupo("MOVIMENTO")
+        pagina.numero("Velocidade ao andar", "Studs por segundo", p.velocidade, 8, 32, 2, function(n) return solicitar("velocidade", n) end)
+        if p.usarForca then
+            pagina.numero("Força do salto", "Modo de salto atual", p.forca, 25, 85, 5, function(n) return solicitar("forca", n) end)
+        else
+            pagina.numero("Altura do salto", "Studs", p.salto, 3, 14, 1, function(n) return solicitar("salto", n) end)
+        end
+        pagina.alternar("Rotação automática", "Vira na direção de movimento", p.rotacao, function(ligado)
+            return solicitar("rotacao", ligado)
+        end)
+        pagina.acao("Restaurar movimento", "Recupera os valores anteriores", "Restaurar", function()
+            if solicitar("restaurar") and refazer() then atualizar() end
+        end)
+    elseif chave == "Mapa" then
+        local ok, dados = solicitar("info", nil, true)
+        if not refazer() then return end
+        pagina.grupo("DESTINOS DA EXPERIÊNCIA")
+        if ok and #dados.destinos > 0 then
+            for _, destino in ipairs(dados.destinos) do
+                pagina.acao(destino, "Marcador definido pelo desenvolvedor", "Ir", function() solicitar("marcador", destino) end)
+            end
+        else
+            pagina.info(if ok then "Nenhum destino configurado." else "Não foi possível consultar os destinos.")
+        end
+        pagina.grupo("POSIÇÃO DE TESTE")
+        pagina.acao("Guardar posição", "Válida enquanto seu personagem estiver vivo", "Guardar", function() solicitar("registrar") end)
+        pagina.acao("Voltar à posição", "Retorna ao último ponto guardado", "Voltar", function() solicitar("voltar") end)
+    elseif chave == "Camera" then
+        pagina.grupo("VISÃO DO JOGADOR")
+        pagina.numero("Campo de visão", "Graus", visual.campoAtual(), 45, 100, 5, function(n)
+            visual.campo = n
+            visual.atualizar()
+        end)
+        pagina.alternar("Primeira pessoa", "Fixar câmera ao personagem", preferencias.primeira, function(ligado)
+            preferencias.primeira = ligado
+            visual.primeiraPessoa(ligado)
+        end)
+        pagina.acao("Restaurar câmera", "Volta às opções da experiência", "Restaurar", function()
+            visual.restaurarCamera()
+            preferencias.primeira = false
+            atualizar()
+        end)
+    elseif chave == "Iluminacao" then
+        pagina.grupo("FILTROS VISUAIS")
+        for _, perfil in ipairs(Visuais.paletas) do
+            pagina.acao(perfil, if visual.perfil == perfil then "Selecionado" else "Aplicar à sua câmera", "Aplicar", function()
+                visual.perfil = perfil
+                visual.atualizar()
+                atualizar()
+            end)
+        end
+        pagina.grupo("AJUSTES FINOS")
+        pagina.alternar("Realçar brilho", "Suaviza áreas muito claras", visual.brilho, function(ligado)
+            visual.brilho = ligado
+            visual.atualizar()
+        end)
+        pagina.numero("Desfoque", "0 desativa o efeito", visual.desfoque, 0, 24, 2, function(n)
+            visual.desfoque = n
+            visual.atualizar()
+        end)
+        pagina.acao("Restaurar aparência", "Remove os efeitos do painel", "Restaurar", function()
+            visual.perfil, visual.brilho, visual.desfoque = "Natural", false, 0
+            visual.atualizar()
+            atualizar()
+        end)
+    elseif chave == "Midia" then
+        pagina.grupo("ÁUDIO LOCAL")
+        local sons = midia.sons()
+        if #sons == 0 then pagina.info("Adicione objetos Sound à pasta Sons para ativar a biblioteca.") end
+        for _, som in ipairs(sons) do
+            pagina.acao(som.Name, "Arquivo autorizado na experiência", "Tocar", function()
+                if not midia.tocar(som) then avisar("Confira se o áudio tem um ID e está disponível.", true) end
+            end)
+        end
+        pagina.numero("Volume", "0 a 100", midia.volume, 0, 100, 5, function(n) midia.volume = n; midia.ajustarSom() end)
+        pagina.alternar("Repetir áudio", "Mantém a faixa em reprodução", midia.repetir, function(ligado)
+            midia.repetir = ligado
+            midia.ajustarSom()
+        end)
+        pagina.acao("Parar áudio", "Encerra a faixa atual", "Parar", midia.pararSom)
+        pagina.grupo("GESTOS DO PERSONAGEM")
+        local gestos = midia.gestos()
+        if #gestos == 0 then pagina.info("Adicione objetos Animation à pasta Gestos para disponibilizar suas animações.") end
+        for _, gesto in ipairs(gestos) do
+            pagina.acao(gesto.Name, "Animação autorizada na experiência", "Executar", function()
+                if not midia.animar(gesto) then avisar("Confira o ID, as permissões e o tipo do avatar.", true) end
+            end)
+        end
+        pagina.acao("Parar gesto", "Encerra a animação atual", "Parar", midia.pararGesto)
+    else
+        pagina.grupo("APARÊNCIA DO PAINEL")
+        for _, tema in ipairs({"Menta", "Azul", "Lavanda", "Âmbar"}) do
+            pagina.acao(tema, if tema == preferencias.tema then "Tema atual" else "Alterar cor de destaque", "Aplicar", function()
+                preferencias.tema = tema
+                desenhar()
+            end)
+        end
+        pagina.grupo("ATALHOS E INFORMAÇÕES")
+        pagina.alternar("Atalho Shift direito", "Ocultar ou abrir o painel", preferencias.atalhos, function(ligado) preferencias.atalhos = ligado end)
+        pagina.alternar("Medidor de FPS", "Mostra a taxa de quadros na tela", preferencias.hud, function(ligado)
+            preferencias.hud = ligado
+            atualizarHud()
+        end)
+        pagina.alternar("Notificações", "Exibe confirmações do painel", preferencias.notificacoes, function(ligado) preferencias.notificacoes = ligado end)
+        pagina.info("Suas escolhas de interface ficam nesta sessão.")
+    end
+end
+
+desenhar = function()
+    local visivel = not janela or janela.Visible
+    if interface then interface:Destroy() end
+    local p = cores()
+    local largura = tela.AbsoluteSize.X
+    telaPequena = largura < 670
+    local corpo = if telaPequena then 490 else 880
+    local altura = 558
+    interface = criar("Frame", tela, {
+        Name = "Painel", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Active = false,
+    })
+    janela = criar("Frame", interface, {
+        Name = "Janela", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromOffset(corpo, altura), BackgroundColor3 = p.fundo, Visible = visivel,
+        ClipsDescendants = true,
+    })
+    C.cantos(janela, 19)
+    C.borda(janela, p.linha)
+    escala = criar("UIScale", janela, {})
+    escala.Scale = math.max(0.05, math.min(1, (largura - 16) / corpo, (tela.AbsoluteSize.Y - 18) / altura))
+    abrir = C.botao(interface, "SOFIA", p.destaque, p.contraste, alternar)
+    abrir.Size, abrir.Position = UDim2.fromOffset(84, 42), UDim2.new(0, 18, 0.5, -21)
+    abrir.Visible = not visivel
+    hud = C.texto(interface, "", 14, p.destaque, true, Enum.TextXAlignment.Center)
+    hud.AnchorPoint, hud.Position = Vector2.new(1, 0), UDim2.new(1, -16, 0, 13)
+    hud.Size, hud.BackgroundColor3, hud.BackgroundTransparency = UDim2.fromOffset(212, 31), p.nave, 0.10
+    C.cantos(hud)
+    atualizarHud()
+
+    local marca = criar("Frame", janela, {
+        Position = UDim2.fromOffset(16, 16), Size = UDim2.fromOffset(44, 44), BackgroundColor3 = p.destaque,
+    })
+    C.cantos(marca, 13)
+    C.texto(marca, "S", 25, p.contraste, true, Enum.TextXAlignment.Center)
+    local nome = C.texto(janela, tela:GetAttribute("Nome"), 23, p.texto, true)
+    nome.Position, nome.Size = UDim2.fromOffset(72, 13), UDim2.fromOffset(240, 28)
+    local credito = C.texto(janela, tela:GetAttribute("Credito"), 13, p.fraco, false)
+    credito.Position, credito.Size = UDim2.fromOffset(73, 42), UDim2.fromOffset(230, 18)
+    local ocultar = C.botao(janela, "Minimizar", p.interno, p.texto, alternar)
+    ocultar.Position, ocultar.Size = UDim2.new(1, -104, 0, 18), UDim2.fromOffset(88, 36)
+    local regua = criar("Frame", janela, {Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 74), BackgroundColor3 = p.linha, BorderSizePixel = 0})
+    regua.ZIndex = 2
+
+    local lado = if telaPequena then 0 else 202
+    local alto = if telaPequena then 129 else 77
+    local nav = criar("ScrollingFrame", janela, {
+        Name = "Abas", BackgroundColor3 = p.nave, BorderSizePixel = 0,
+        Position = UDim2.fromOffset(0, 76),
+        Size = if telaPequena then UDim2.new(1, 0, 0, 52) else UDim2.fromOffset(lado, altura - 76),
+        CanvasSize = UDim2.fromOffset(0, 0), ScrollBarThickness = if telaPequena then 3 else 0,
+        ScrollingDirection = if telaPequena then Enum.ScrollingDirection.X else Enum.ScrollingDirection.Y,
+        AutomaticCanvasSize = if telaPequena then Enum.AutomaticSize.X else Enum.AutomaticSize.Y,
+        ScrollBarImageColor3 = p.destaque,
+    })
+    criar("UIPadding", nav, {PaddingTop = UDim.new(0, if telaPequena then 6 else 15), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12)})
+    criar("UIListLayout", nav, {Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder,
+        FillDirection = if telaPequena then Enum.FillDirection.Horizontal else Enum.FillDirection.Vertical})
+    local abinhas = {}
+    for i, aba in ipairs(paginas) do
+        local botao = C.botao(nav, aba[2], p.nave, p.fraco, function() navegar(aba[1]) end)
+        botao.LayoutOrder = i
+        botao.Size = UDim2.fromOffset(if telaPequena then 120 else 176, if telaPequena then 35 else 42)
+        abinhas[aba[1]] = botao
+    end
+
+    local area = criar("Frame", janela, {
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(lado + 15, alto + 10),
+        Size = UDim2.new(1, -lado - 29, 1, -alto - 24),
+    })
+    local titulo = C.texto(area, "", 23, p.texto, true)
+    titulo.Size = UDim2.new(1, 0, 0, 34)
+    local descricao = C.texto(area, "", 13, p.fraco, false)
+    descricao.Position, descricao.Size = UDim2.fromOffset(0, 32), UDim2.new(1, 0, 0, 22)
+    local pesquisa = C.campo(area, "Buscar controles nesta aba…", "", p)
+    pesquisa.Position, pesquisa.Size = UDim2.fromOffset(0, 64), UDim2.new(1, 0, 0, 35)
+    pesquisa.TextXAlignment = Enum.TextXAlignment.Left
+    local rolagem = criar("ScrollingFrame", area, {
+        BackgroundTransparency = 1, BorderSizePixel = 0, Position = UDim2.fromOffset(0, 110),
+        Size = UDim2.new(1, 0, 1, -112), ScrollBarThickness = 4, ScrollBarImageColor3 = p.destaque,
+        CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+    })
+    aviso = C.texto(janela, "", 13, p.texto, true, Enum.TextXAlignment.Center)
+    aviso.Size = UDim2.new(1, -lado - 27, 0, 32)
+    aviso.AnchorPoint, aviso.Position = Vector2.new(1, 1), UDim2.new(1, -13, 1, -10)
+    aviso.BackgroundColor3, aviso.BackgroundTransparency = p.nave, 0.02
+    aviso.Visible, aviso.ZIndex = false, 4
+    C.cantos(aviso)
+
+    local linhas = {}
+    local revisao = 0
+    local function filtrar()
+        local termo = C.normalizar(pesquisa.Text)
+        local numero = 0
+        local vazio = rolagem:FindFirstChild("SemResultados")
+        for faixa, chave in pairs(linhas) do
+            faixa.Visible = termo == "" or (chave ~= "" and chave:find(termo, 1, true) ~= nil)
+            if faixa.Visible and chave ~= "" then numero += 1 end
+        end
+        if vazio then vazio.Visible = termo ~= "" and numero == 0 end
+    end
+    pesquisa:GetPropertyChangedSignal("Text"):Connect(filtrar)
+
+    atualizar = function()
+        revisao += 1
+        local id = revisao
+        local selecionada = preferencias.aba
+        for _, aba in ipairs(paginas) do
+            local ativa = selecionada == aba[1]
+            local botao = abinhas[aba[1]]
+            botao.BackgroundColor3 = if ativa then p.ativo else p.nave
+            botao.TextColor3 = if ativa then p.destaque else p.fraco
+            if ativa then titulo.Text, descricao.Text = aba[2], aba[3] end
+        end
+        linhas = {}
+        rolagem:ClearAllChildren()
+        rolagem.CanvasPosition = Vector2.zero
+        pesquisa.Text = ""
+        criar("UIListLayout", rolagem, {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 7)})
+        local vazio = C.texto(rolagem, "Nenhum controle encontrado.", 14, p.fraco, false)
+        vazio.Name, vazio.Visible, vazio.Size = "SemResultados", false, UDim2.new(1, -8, 0, 40)
+        local pagina = C.pagina(rolagem, p, function(faixa, chave) linhas[faixa] = chave end, avisar)
+        preencher(selecionada, pagina, function() return revisao == id and rolagem.Parent ~= nil end)
+        if revisao == id and rolagem.Parent then filtrar() end
+    end
+    atualizar()
+end
+
+desenhar()
+table.insert(conexoes, tela:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+    local viewport = tela.AbsoluteSize
+    if (viewport.X < 670) ~= telaPequena then
+        desenhar()
+    else
+        escala.Scale = math.max(0.05, math.min(1, (viewport.X-16) / (if telaPequena then 490 else 880), (viewport.Y-18) / 558))
+    end
+end))
+table.insert(conexoes, Entrada.InputBegan:Connect(function(evento, consumido)
+    if preferencias.atalhos and not consumido and evento.KeyCode == Enum.KeyCode.RightShift then alternar() end
+end))
+table.insert(conexoes, jogador.CharacterAdded:Connect(function(personagem)
+    if not personagem:WaitForChild("Humanoid", 8) then return end
+    if preferencias.aba == "Jogador" or preferencias.aba == "Mapa" then atualizar() end
+end))
+table.insert(conexoes, Motor.RenderStepped:Connect(function(delta)
+    tempoTotal += delta
+    quadros += 1
+    if tempoTotal < 1 then return end
+    fps = math.round(quadros / tempoTotal)
+    tempoTotal, quadros = 0, 0
+    if preferencias.hud then atualizarHud() end
+end))
+tela.Destroying:Connect(function()
+    for _, conexao in ipairs(conexoes) do conexao:Disconnect() end
+    visual.encerrar()
+    midia.encerrar()
+end)
+]]></string>
+          </Properties>
+        </Item>
+        <Item class="ModuleScript" referent="13">
+          <Properties>
+            <string name="Name">Visuais</string>
+            <string name="Source"><![CDATA[local Visuais = {}
+local jogadores = game:GetService("Players")
+local jogador = jogadores.LocalPlayer
+
+local paletas = {
+    Natural = {0, 0, 0, Color3.new(1, 1, 1)},
+    Cinema = {-0.05, 0.15, -0.20, Color3.fromRGB(220, 232, 255)},
+    Quente = {0.04, 0.07, 0.12, Color3.fromRGB(255, 230, 197)},
+    Fria = {0, 0.10, -0.10, Color3.fromRGB(200, 229, 255)},
+    ["Preto e branco"] = {0, 0.13, -1, Color3.new(1, 1, 1)},
+}
+Visuais.paletas = table.freeze({"Natural", "Cinema", "Quente", "Fria", "Preto e branco"})
+
+function Visuais.novo()
+    local estado = {campo = nil, perfil = "Natural", desfoque = 0, brilho = false}
+    local modoOriginal, modoAplicado = jogador.CameraMode, nil
+    local camera, campoOriginal, aplicado, cor, blur, bloom
+
+    local function limparCamera()
+        if camera and aplicado and camera.FieldOfView == aplicado then
+            camera.FieldOfView = campoOriginal
+        end
+        if cor then cor:Destroy() end
+        if blur then blur:Destroy() end
+        if bloom then bloom:Destroy() end
+        camera, campoOriginal, aplicado, cor, blur, bloom = nil, nil, nil, nil, nil, nil
+    end
+
+    function estado.atualizar()
+        if camera ~= workspace.CurrentCamera then limparCamera() end
+        camera = workspace.CurrentCamera
+        if not camera then return end
+        if estado.campo then
+            if not aplicado then campoOriginal = camera.FieldOfView end
+            camera.FieldOfView = estado.campo
+            aplicado = estado.campo
+        elseif aplicado then
+            if camera.FieldOfView == aplicado then camera.FieldOfView = campoOriginal end
+            campoOriginal, aplicado = nil, nil
+        end
+        if not cor then
+            cor = Instance.new("ColorCorrectionEffect")
+            cor.Name = "SofiaCor"
+            cor.Parent = camera
+            blur = Instance.new("BlurEffect")
+            blur.Name = "SofiaDesfoque"
+            blur.Parent = camera
+            bloom = Instance.new("BloomEffect")
+            bloom.Name = "SofiaBrilho"
+            bloom.Intensity = 0.35
+            bloom.Threshold = 1.2
+            bloom.Parent = camera
+        end
+        local dados = paletas[estado.perfil]
+        cor.Brightness, cor.Contrast, cor.Saturation, cor.TintColor = table.unpack(dados)
+        cor.Enabled = estado.perfil ~= "Natural"
+        blur.Size, blur.Enabled = estado.desfoque, estado.desfoque > 0
+        bloom.Enabled = estado.brilho
+    end
+
+    function estado.campoAtual()
+        return estado.campo or (workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView) or 70
+    end
+
+    function estado.primeiraPessoa(ligado)
+        if ligado then
+            if not modoAplicado then modoOriginal = jogador.CameraMode end
+            modoAplicado = Enum.CameraMode.LockFirstPerson
+            jogador.CameraMode = modoAplicado
+        elseif modoAplicado then
+            if jogador.CameraMode == modoAplicado then jogador.CameraMode = modoOriginal end
+            modoAplicado = nil
+        end
+    end
+
+    function estado.restaurarCamera()
+        estado.campo = nil
+        estado.primeiraPessoa(false)
+        estado.atualizar()
+    end
+
+    local conexao = workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(estado.atualizar)
+
+    function estado.encerrar()
+        conexao:Disconnect()
+        estado.primeiraPessoa(false)
+        limparCamera()
+    end
+
+    return estado
+end
+
+return Visuais
+]]></string>
+          </Properties>
+        </Item>
+      </Item>
+    </Item>
+  </Item>
+  <Item class="Workspace" referent="14">
+    <Properties>
+      <string name="Name">Workspace</string>
+      <bool name="NeedsPivotMigration">false</bool>
+    </Properties>
+    <Item class="SpawnLocation" referent="15">
+      <Properties>
+        <string name="Name">Entrada</string>
+        <bool name="Anchored">true</bool>
+        <Color3uint8 name="Color3uint8">8909508</Color3uint8>
+        <Vector3 name="Position">
+          <X>0</X>
+          <Y>0.5</Y>
+          <Z>0</Z>
+        </Vector3>
+        <Vector3 name="size">
+          <X>8</X>
+          <Y>1</Y>
+          <Z>8</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="Part" referent="16">
+      <Properties>
+        <string name="Name">Piso</string>
+        <bool name="Anchored">true</bool>
+        <Color3uint8 name="Color3uint8">1713710</Color3uint8>
+        <Vector3 name="Position">
+          <X>0</X>
+          <Y>-0.5</Y>
+          <Z>0</Z>
+        </Vector3>
+        <Vector3 name="size">
+          <X>200</X>
+          <Y>1</Y>
+          <Z>170</Z>
+        </Vector3>
+      </Properties>
+    </Item>
+    <Item class="Folder" referent="17">
+      <Properties>
+        <string name="Name">SofiaDestinos</string>
+      </Properties>
+      <Item class="Part" referent="18">
+        <Properties>
+          <string name="Name">Mirante</string>
+          <bool name="Anchored">true</bool>
+          <Color3uint8 name="Color3uint8">7709045</Color3uint8>
+          <Vector3 name="Position">
+            <X>47</X>
+            <Y>10</Y>
+            <Z>-25</Z>
+          </Vector3>
+          <Vector3 name="size">
+            <X>29</X>
+            <Y>1</Y>
+            <Z>19</Z>
+          </Vector3>
+        </Properties>
+      </Item>
+      <Item class="Part" referent="19">
+        <Properties>
+          <string name="Name">Pátio</string>
+          <bool name="Anchored">true</bool>
+          <Color3uint8 name="Color3uint8">4023173</Color3uint8>
+          <Vector3 name="Position">
+            <X>-38</X>
+            <Y>3</Y>
+            <Z>21</Z>
+          </Vector3>
+          <Vector3 name="size">
+            <X>28</X>
+            <Y>1</Y>
+            <Z>22</Z>
+          </Vector3>
+        </Properties>
+      </Item>
+      <Item class="Part" referent="20">
+        <Properties>
+          <string name="Name">Treino</string>
+          <bool name="Anchored">true</bool>
+          <Color3uint8 name="Color3uint8">8023710</Color3uint8>
+          <Vector3 name="Position">
+            <X>18</X>
+            <Y>4</Y>
+            <Z>50</Z>
+          </Vector3>
+          <Vector3 name="size">
+            <X>24</X>
+            <Y>1</Y>
+            <Z>37</Z>
+          </Vector3>
+        </Properties>
+      </Item>
+    </Item>
+  </Item>
+</roblox>

@@ -1,0 +1,19 @@
+{
+  "globals": [
+    "game",
+    "script",
+    "workspace",
+    "task",
+    "Instance",
+    "Enum",
+    "Color3",
+    "UDim",
+    "UDim2",
+    "Vector2",
+    "Vector3",
+    "CFrame",
+    "Font",
+    "TweenInfo",
+    "warn"
+  ]
+}

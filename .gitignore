@@ -1,0 +1,10 @@
+# Exportações locais e arquivos do editor
+/dist/
+/sourcemap.json
+*.rbxl.lock
+*.rbxlx.lock
+.DS_Store
+Thumbs.db
+.vscode/
+.env
+.env.*

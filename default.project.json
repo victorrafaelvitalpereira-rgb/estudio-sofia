@@ -1,0 +1,146 @@
+{
+  "name": "Estúdio Sofia",
+  "tree": {
+    "$className": "DataModel",
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "EstudioSofia": {
+        "$path": "src"
+      }
+    },
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "SofiaBiblioteca": {
+        "$className": "Folder",
+        "Sons": {
+          "$className": "Folder"
+        },
+        "Gestos": {
+          "$className": "Folder"
+        }
+      }
+    },
+    "Workspace": {
+      "$className": "Workspace",
+      "Piso": {
+        "$className": "Part",
+        "$properties": {
+          "Anchored": true,
+          "Size": [
+            200,
+            1,
+            170
+          ],
+          "Position": [
+            0,
+            -0.5,
+            0
+          ],
+          "Color": [
+            0.1,
+            0.15,
+            0.18
+          ]
+        }
+      },
+      "Entrada": {
+        "$className": "SpawnLocation",
+        "$properties": {
+          "Anchored": true,
+          "Size": [
+            8,
+            1,
+            8
+          ],
+          "Position": [
+            0,
+            0.5,
+            0
+          ],
+          "Color": [
+            0.53,
+            0.95,
+            0.77
+          ]
+        }
+      },
+      "SofiaDestinos": {
+        "$className": "Folder",
+        "Pátio": {
+          "$className": "Part",
+          "$properties": {
+            "Anchored": true,
+            "Size": [
+              28,
+              1,
+              22
+            ],
+            "Position": [
+              -38,
+              3,
+              21
+            ],
+            "Color": [
+              0.24,
+              0.39,
+              0.52
+            ]
+          }
+        },
+        "Mirante": {
+          "$className": "Part",
+          "$properties": {
+            "Anchored": true,
+            "Size": [
+              29,
+              1,
+              19
+            ],
+            "Position": [
+              47,
+              10,
+              -25
+            ],
+            "Color": [
+              0.46,
+              0.63,
+              0.46
+            ]
+          }
+        },
+        "Treino": {
+          "$className": "Part",
+          "$properties": {
+            "Anchored": true,
+            "Size": [
+              24,
+              1,
+              37
+            ],
+            "Position": [
+              18,
+              4,
+              50
+            ],
+            "Color": [
+              0.48,
+              0.43,
+              0.62
+            ]
+          }
+        }
+      }
+    },
+    "Lighting": {
+      "$className": "Lighting",
+      "$properties": {
+        "ClockTime": 14,
+        "Ambient": [
+          0.35,
+          0.43,
+          0.51
+        ]
+      }
+    }
+  }
+}
